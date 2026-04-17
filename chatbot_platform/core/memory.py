@@ -1,40 +1,96 @@
+"""
+core/memory.py
+==============
+Redis-backed sliding-window conversation memory.
+Each session is stored as a Redis list; only the last N messages are kept.
+"""
+
+from __future__ import annotations
+
 import json
-import redis.asyncio as redis
-from typing import List, Dict, Optional
+import logging
+
+import redis.asyncio as aioredis
+
+from config.settings import get_settings
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
 
 class RedisMemory:
-    def __init__(self, redis_url: str, ttl: int = 86400, window_size: int = 10):
-        """
-        :param ttl: Time-to-live in seconds (default 24h)
-        :param window_size: Number of messages to keep in history
-        """
-        self.connection = redis.from_url(redis_url, decode_responses=True)
-        self.ttl = ttl
-        self.window_size = window_size
+    def __init__(
+        self,
+        redis_url: str | None = None,
+        *,
+        ttl: int | None = None,
+        window_size: int | None = None,
+    ) -> None:
+        self._redis_url = redis_url or settings.REDIS_URL
+        self.ttl = ttl or settings.REDIS_TTL
+        self.window_size = window_size or settings.REDIS_WINDOW_SIZE
+        self._client: aioredis.Redis | None = None
 
-    def _get_key(self, tenant_id: str, session_id: str) -> str:
-        return f"mem:{tenant_id}:{session_id}"
+    # ------------------------------------------------------------------
+    # Connection management
+    # ------------------------------------------------------------------
 
-    async def get_history(self, tenant_id: str, session_id: str) -> List[Dict]:
-        """Retrieves the last N messages for a session."""
-        key = self._get_key(tenant_id, session_id)
-        raw_messages = await self.connection.lrange(key, 0, -1)
-        return [json.loads(m) for m in raw_messages]
+    async def connect(self) -> None:
+        self._client = aioredis.from_url(
+            self._redis_url,
+            decode_responses=True,
+            max_connections=20,
+        )
 
-    async def add_message(self, tenant_id: str, session_id: str, role: str, content: str):
-        """Adds a message and prunes the list to the window size."""
-        key = self._get_key(tenant_id, session_id)
-        message = json.dumps({"role": role, "content": content})
-        
-        async with self.connection.pipeline(transaction=True) as pipe:
-            # Push to the right (end of list)
-            pipe.rpush(key, message)
-            # Keep only the last N elements
+    async def close(self) -> None:
+        if self._client:
+            await self._client.aclose()
+
+    @property
+    def client(self) -> aioredis.Redis:
+        if self._client is None:
+            raise RuntimeError("RedisMemory not connected — call connect() first.")
+        return self._client
+
+    # ------------------------------------------------------------------
+    # Key helper
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _key(tenant_id: str, session_id: str) -> str:
+        return f"chat:{tenant_id}:{session_id}"
+
+    # ------------------------------------------------------------------
+    # Public interface
+    # ------------------------------------------------------------------
+
+    async def get_history(
+        self, tenant_id: str, session_id: str
+    ) -> list[dict[str, str]]:
+        """Return the full sliding window as a list of message dicts."""
+        raw = await self.client.lrange(self._key(tenant_id, session_id), 0, -1)
+        messages: list[dict[str, str]] = []
+        for item in raw:
+            try:
+                messages.append(json.loads(item))
+            except json.JSONDecodeError:
+                logger.warning("Corrupt message in Redis key skipped.")
+        return messages
+
+    async def append(
+        self, tenant_id: str, session_id: str, role: str, content: str
+    ) -> None:
+        """Append a message and trim to window_size."""
+        key = self._key(tenant_id, session_id)
+        payload = json.dumps({"role": role, "content": content})
+        async with self.client.pipeline(transaction=True) as pipe:
+            pipe.rpush(key, payload)
             pipe.ltrim(key, -self.window_size, -1)
-            # Refresh expiration
             pipe.expire(key, self.ttl)
             await pipe.execute()
 
-    async def clear_history(self, tenant_id: str, session_id: str):
-        key = self._get_key(tenant_id, session_id)
-        await self.connection.delete(key)
+    async def clear(self, tenant_id: str, session_id: str) -> None:
+        await self.client.delete(self._key(tenant_id, session_id))
+
+    async def session_exists(self, tenant_id: str, session_id: str) -> bool:
+        return bool(await self.client.exists(self._key(tenant_id, session_id)))

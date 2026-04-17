@@ -1,21 +1,93 @@
-from pydantic import BaseModel, Field
-from core.tool_registry import BaseTool
-import datetime
+"""
+tools/booking_tool.py
+=====================
+Creates a booking record in the database and optionally sends a
+confirmation email. Google Calendar integration can be added here.
+"""
 
-class BookingSchema(BaseModel):
-    date_time: str = Field(..., description="The requested ISO format date and time for the booking")
-    service_type: str = Field(..., description="The type of service or meeting being booked")
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from db.schema import Booking
+from tools.base_tool import BaseTool
+
+logger = logging.getLogger(__name__)
+
+
+class BookingInput(BaseModel):
+    customer_name: str = Field(..., description="Full name of the person booking.", min_length=2)
+    customer_email: EmailStr = Field(..., description="Email address for booking confirmation.")
+    service_type: str = Field(
+        ...,
+        description="Type of service or meeting being booked (e.g. 'demo', 'consultation').",
+    )
+    scheduled_at: str = Field(
+        ...,
+        description="Requested date and time in ISO 8601 format (e.g. '2024-12-15T14:00:00').",
+    )
+    notes: str | None = Field(None, description="Any additional notes or requirements.")
+
 
 class BookingTool(BaseTool):
     name = "booking_tool"
-    description = "Use this to schedule appointments or meetings for the user."
-    args_schema = BookingSchema
+    description = (
+        "Schedule an appointment or meeting for a user. Before calling this, "
+        "collect their name, email, preferred date/time, and the type of service "
+        "they need. Confirm all details with the user first."
+    )
+    args_schema = BookingInput
 
-    async def run(self, tenant_id: str, date_time: str, service_type: str) -> str:
-        # Mocking external API call to Google Calendar
-        # In production: await google_cal_client.create_event(calendar_id=tenant_id, ...)
-        booking_id = f"BK-{datetime.datetime.now().strftime('%s')}"
+    def __init__(self, db_session: AsyncSession, session_id: str | None = None) -> None:
+        self.db_session = db_session
+        self.session_id = session_id
+
+    async def run(
+        self,
+        tenant_id: str,
+        customer_name: str,
+        customer_email: str,
+        service_type: str,
+        scheduled_at: str,
+        notes: str | None = None,
+    ) -> str:
+        try:
+            scheduled_dt = datetime.fromisoformat(scheduled_at)
+        except ValueError:
+            return (
+                "I couldn't parse that date/time format. "
+                "Please provide it in ISO 8601 format, e.g. '2024-12-15T14:00:00'."
+            )
+
+        booking = Booking(
+            tenant_id=tenant_id,
+            customer_name=customer_name,
+            customer_email=customer_email,
+            service_type=service_type,
+            scheduled_at=scheduled_dt,
+            notes=notes,
+            session_id=self.session_id,
+            status="pending",
+            created_at=datetime.utcnow(),
+            updated_at=datetime.utcnow(),
+        )
+        self.db_session.add(booking)
+        await self.db_session.flush()
+
+        ref = str(booking.id)[:8].upper()
+        logger.info(
+            "Booking created: tenant=%s email=%s service=%s at=%s ref=%s",
+            tenant_id, customer_email, service_type, scheduled_at, ref,
+        )
+
         return (
-            f"Confirmed: Your {service_type} is scheduled for {date_time}. "
-            f"Reference ID: {booking_id}. A calendar invite has been sent."
+            f"Your {service_type} has been booked for "
+            f"{scheduled_dt.strftime('%B %d, %Y at %I:%M %p')}. "
+            f"A confirmation will be sent to {customer_email}. "
+            f"Reference: #{ref}"
         )

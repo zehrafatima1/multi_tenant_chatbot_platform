@@ -1,20 +1,26 @@
+"""
+ingestion/sources/base_source.py
+=================================
+Abstract contract for all ingestion sources.
+"""
+
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
-from typing import List, Dict
+from dataclasses import dataclass
+
+
+@dataclass
+class SourceItem:
+    text: str
+    source_name: str   # URL or filename
+    source_type: str   # 'website' | 'pdf' | 'policy'
+
 
 class BaseSource(ABC):
-    def __init__(self, tenant_id: str):
-        self.tenant_id = tenant_id
-
     @abstractmethod
-    async def load(self) -> List[Dict[str, str]]:
+    async def load(self) -> list[SourceItem]:
         """
-        Returns list of dicts:
-        [
-            {
-                "text": str,
-                "source_name": str,
-                "source_type": str
-            }
-        ]
+        Load and return raw text items from the source.
+        Must not raise on empty content — return [] instead.
         """
-        pass
