@@ -35,3 +35,7 @@ slowapi>=0.1.9                 # rate limiting for FastAPI
 
 # ── Static file serving ───────────────────────────────────────────────
 aiofiles>=23.2.1               # required by FastAPI StaticFiles
+
+# ── Native ML Embeddings ──────────────────────────────────────────────
+sentence-transformers>=2.7.0
+einops>=0.7.0

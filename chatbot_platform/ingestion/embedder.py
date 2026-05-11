@@ -1,16 +1,16 @@
 """
 ingestion/embedder.py
 =====================
-Generates text embeddings via an OpenAI-compatible /embeddings endpoint.
-Works with LM Studio, Ollama, or OpenAI cloud.
+Generates text embeddings natively using HuggingFace Models via sentence-transformers.
 """
 
 from __future__ import annotations
 
 import logging
+import asyncio
 from typing import Any
 
-from openai import AsyncOpenAI
+from sentence_transformers import SentenceTransformer
 
 from config.settings import get_settings
 
@@ -20,21 +20,25 @@ settings = get_settings()
 
 class Embedder:
     def __init__(self) -> None:
-        self.client = AsyncOpenAI(
-            api_key=settings.LLM_API_KEY,
-            base_url=settings.LLM_BASE_URL,
-        )
-        self.model = settings.EMBEDDING_MODEL
+        self.model_name = settings.EMBEDDING_MODEL
         self.dim = settings.EMBEDDING_DIM
         self.batch_size = settings.EMBEDDING_BATCH_SIZE
+        
+        logger.info(f"Loading local embedding model: {self.model_name}. This may take a moment...")
+        # trust_remote_code=True is required for modern architectures like nomic-ai
+        self.model = SentenceTransformer(self.model_name, trust_remote_code=True)
+        logger.info("Local embedding model loaded successfully.")
+
+    def _embed_sync(self, texts: list[str]) -> list[list[float]]:
+        # This function runs synchronously and will block the thread it runs on.
+        vectors = self.model.encode(texts, batch_size=self.batch_size, convert_to_numpy=True)
+        # Convert NumPy arrays back to standard Python floats for database storage
+        return [v.tolist() for v in vectors]
 
     async def embed(self, text: str) -> list[float]:
         """Embed a single piece of text."""
-        response = await self.client.embeddings.create(
-            model=self.model,
-            input=text,
-        )
-        vector = response.data[0].embedding
+        vectors = await asyncio.to_thread(self._embed_sync, [text])
+        vector = vectors[0]
         if len(vector) != self.dim:
             raise ValueError(
                 f"Embedding dimension mismatch: expected {self.dim}, "
@@ -44,18 +48,9 @@ class Embedder:
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
         """
-        Embed multiple texts efficiently in batches.
-        Returns vectors in the same order as the input.
+        Embed multiple texts natively utilizing a threadpool to avoid blocking FastAPI.
         """
-        all_vectors: list[list[float]] = []
-        for i in range(0, len(texts), self.batch_size):
-            batch = texts[i : i + self.batch_size]
-            response = await self.client.embeddings.create(
-                model=self.model,
-                input=batch,
-            )
-            # response.data is already sorted by index
-            batch_vectors = [item.embedding for item in sorted(response.data, key=lambda x: x.index)]
-            all_vectors.extend(batch_vectors)
-            logger.debug("Embedded batch %d/%d", i + len(batch), len(texts))
-        return all_vectors
+        logger.debug(f"Queuing native embedding for {len(texts)} chunks...")
+        vectors = await asyncio.to_thread(self._embed_sync, texts)
+        logger.debug(f"Completed embedding {len(texts)} chunks natively.")
+        return vectors

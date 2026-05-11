@@ -8,14 +8,16 @@ a user's issue or the user explicitly requests human assistance.
 from __future__ import annotations
 
 import logging
+import asyncio
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.schema import SupportTicket
+from db.schema import SupportTicket, Tenant
 from tools.base_tool import BaseTool
+from services.email_service import EmailService
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +34,9 @@ class SupportInput(BaseModel):
         default="medium",
         description="Ticket priority: low | medium | high | urgent.",
     )
-    customer_email: EmailStr | None = Field(
-        None,
-        description="Customer's email address if known.",
+    customer_email: EmailStr = Field(
+        ...,
+        description="Customer's email address.",
     )
 
 
@@ -55,8 +57,8 @@ class SupportTool(BaseTool):
         self,
         tenant_id: str,
         issue_description: str,
+        customer_email: str,
         priority: str = "medium",
-        customer_email: str | None = None,
     ) -> str:
         ticket = SupportTicket(
             tenant_id=tenant_id,
@@ -71,7 +73,25 @@ class SupportTool(BaseTool):
         self.db_session.add(ticket)
         await self.db_session.flush()
 
+        # Get tenant info for email
+        tenant = await self.db_session.get(Tenant, tenant_id)
+        tenant_name = tenant.name if tenant else "MUNTQ Platform"
+        reply_to = tenant.owner_email if tenant else None
+
         ref = str(ticket.id)[:8].upper()
+        
+        # Dispatch background email
+        email_svc = EmailService()
+        asyncio.create_task(
+            email_svc.send_support_ticket_confirmation(
+                customer_email=customer_email,
+                issue_description=issue_description,
+                priority=priority,
+                reference=ref,
+                tenant_name=tenant_name,
+                reply_to=reply_to
+            )
+        )
         logger.info(
             "Support ticket created: tenant=%s ref=%s priority=%s",
             tenant_id, ref, priority,

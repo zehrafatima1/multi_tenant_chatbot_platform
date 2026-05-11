@@ -4,7 +4,7 @@
  * Reads API_BASE from window.QBOT_CONFIG or defaults to same origin.
  */
 
-const API_BASE = window.QBOT_CONFIG?.apiBase || '';
+const API_BASE = window.QBOT_CONFIG?.apiBase || 'http://localhost:8000';
 
 // ── Auth token storage ──────────────────────────────────────────────
 const Auth = {
