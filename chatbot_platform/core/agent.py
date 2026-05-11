@@ -69,7 +69,7 @@ class Intent(str, Enum):
 _REQUIRED_SLOTS: dict[Intent, list[str]] = {
     Intent.BOOKING: ["customer_name", "customer_email", "service_type", "scheduled_at"],
     Intent.LEAD:    ["name", "email"],
-    Intent.SUPPORT: [],   # support_tool works with just issue_description
+    Intent.SUPPORT: ["customer_email"],   # We need their email to actually contact them back!
     Intent.QNA:     [],
     Intent.CHITCHAT: [],
 }
@@ -186,7 +186,13 @@ Analyse the user message below and return a JSON object with exactly these keys:
 
 Rules:
 - intent MUST be one of: qna, booking, lead, support, chitchat
-- Only include slot keys that are explicitly mentioned by the user
+- INTENT DEFINITIONS: 
+  * "support": user explicitly asks for help, has a technical issue, or requests human assistance.
+  * "lead": user expresses sales interest, business inquiry, or leaves generic contact info for outreach.
+  * "booking": user wants to schedule an appointment.
+  * "qna": user asks a question about the business.
+  * "chitchat": casual greetings.
+- Look at the chat history! Extract and carry over ALL previously mentioned slots (name, email, service_type etc.) into the JSON so you don't forget them.
 - query should be a clean paraphrase of what the user wants to know
 - Respond with JSON ONLY — no prose, no markdown fences
 
@@ -326,7 +332,7 @@ Respond with ONLY the question text — no JSON, no preamble.
                 "issue_description": state.slots.get(
                     "issue_description", state.user_input
                 ),
-                "customer_email": state.slots.get("customer_email", ""),
+                "customer_email": state.slots.get("customer_email") or None,
                 "priority":       state.slots.get("priority", "medium"),
             })
             state.tool_result = result

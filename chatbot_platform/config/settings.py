@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Embeddings
     # ------------------------------------------------------------------
+    EMBEDDING_API_KEY: str = "lm-studio"
+    EMBEDDING_BASE_URL: str = "http://host.docker.internal:1234/v1"
     EMBEDDING_MODEL: str = "nomic-ai/nomic-embed-text-v1.5"
     EMBEDDING_DIM: int = 1024          # must match Vector(n) in schema.py
     EMBEDDING_BATCH_SIZE: int = 32
