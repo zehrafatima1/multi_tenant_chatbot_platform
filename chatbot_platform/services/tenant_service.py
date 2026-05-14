@@ -7,15 +7,18 @@ Passwords are hashed with bcrypt via passlib.
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
-
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import uuid as _uuid_mod
+import uuid
+from typing import Optional, Tuple
 
 import bcrypt
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.schema import Tenant
 
@@ -123,3 +126,48 @@ class TenantService:
         if not _verify_password(password, tenant.hashed_password):
             return None
         return tenant
+
+    # ------------------------------------------------------------------
+    # DKIM
+    # ------------------------------------------------------------------
+
+    async def generate_dkim_keys(db: AsyncSession, tenant_id: str) -> Tuple[str, str, str]:
+        """
+        Generate 2048-bit RSA keypair for DKIM for the given tenant.
+        Stores dkim_private_key (PEM), dkim_public_key (PEM) and selector on the tenant record.
+        Returns (selector, dkim_dns_host, dkim_dns_value) where dkim_dns_host is the TXT host
+        clients should add and dkim_dns_value is the TXT value (v=DKIM1; k=rsa; p=BASE64PUB).
+        """
+        # Generate RSA keypair
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        priv_pem = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ).decode("utf-8")
+
+        public_key = private_key.public_key()
+        pub_pem = public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("utf-8")
+
+        # Extract base64 public key body without PEM headers for DNS value
+        pub_lines = pub_pem.splitlines()
+        pub_body = "".join(pub_lines[1:-1])  # drop -----BEGIN/END lines
+        selector = f"m{uuid.uuid4().hex[:8]}"  # random short selector
+
+        # Store on tenant
+        stmt = update(Tenant).where(Tenant.id == tenant_id).values(
+            dkim_private_key=priv_pem,
+            dkim_public_key=pub_pem,
+            dkim_selector=selector,
+            domain_verified=False
+        ).execution_options(synchronize_session="fetch")
+        await db.execute(stmt)
+        await db.commit()
+
+        # DNS host and value
+        dkim_host = f"{selector}._domainkey"
+        dkim_value = f"v=DKIM1; k=rsa; p={pub_body}"
+        return selector, dkim_host, dkim_value

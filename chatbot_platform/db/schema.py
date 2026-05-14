@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
+import sqlalchemy as sa
 from sqlalchemy import (
     Boolean,
     Column,
@@ -64,8 +65,8 @@ class Tenant(Base):
     """
     __tablename__ = "tenants"
 
-    id = Column(String(36), primary_key=True, default=_uuid)
-    name = Column(String(255), nullable=False)
+    id = sa.Column(sa.String(), primary_key=True)
+    name = sa.Column(sa.String(255), nullable=False)
     slug = Column(String(100), nullable=False, unique=True, index=True)   # e.g. "acme-corp"
     owner_email = Column(String(255), nullable=False, unique=True)
     hashed_password = Column(String(255), nullable=False)
@@ -86,6 +87,17 @@ class Tenant(Base):
 
     # Policy / system instructions (raw text uploaded by owner)
     system_instructions = Column(Text, nullable=True)
+
+    # --- Custom domain email fields ---
+    custom_sending_domain = sa.Column(sa.String(255), nullable=True)
+    # PEM-encoded DKIM private key (sensitive)
+    dkim_private_key = sa.Column(sa.Text(), nullable=True)
+    # DKIM public key form (for display / verification)
+    dkim_public_key = sa.Column(sa.Text(), nullable=True)
+    # DKIM selector used as <selector>._domainkey.<domain>
+    dkim_selector = sa.Column(sa.String(100), nullable=True)
+    # Whether DNS verification passed
+    domain_verified = sa.Column(sa.Boolean(), nullable=False, server_default=sa.text("false"))
 
     created_at = Column(DateTime, nullable=False, default=_now)
     updated_at = Column(DateTime, nullable=False, default=_now, onupdate=_now)

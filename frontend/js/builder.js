@@ -148,6 +148,75 @@ const Builder = (() => {
     if (instrEl && tenant.system_instructions) instrEl.value = tenant.system_instructions;
     if (emailEl && tenant.booking_email) emailEl.value = tenant.booking_email;
 
+    // --- Custom Domain Email UI elements (inject below booking email input) ---
+    const domainSection = document.getElementById('custom-domain-section');
+    if (domainSection) {
+      // populate values if exists
+      const domainInput = document.getElementById('custom-domain-input');
+      if (domainInput && tenant.custom_sending_domain) domainInput.value = tenant.custom_sending_domain;
+
+      const statusEl = document.getElementById('custom-domain-status');
+      if (statusEl) {
+        statusEl.textContent = tenant.domain_verified ? "Verified ✅" : "Not verified";
+      }
+
+      document.getElementById('generate-dns-btn')?.addEventListener('click', async () => {
+        const domain = document.getElementById('custom-domain-input').value.trim();
+        const sendingEmail = document.getElementById('booking-email-input').value.trim();
+        if (!domain || !sendingEmail) { toast('Provide domain and sending email', 'error'); return; }
+        const btn = document.getElementById('generate-dns-btn');
+        btn.classList.add('btn-loading'); btn.disabled = true;
+        try {
+          const res = await fetch('/api/tenant/domain/setup', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${Auth.getToken()}`},
+            body: JSON.stringify({ domain: domain, sending_email: sendingEmail })
+          });
+          if (!res.ok) throw new Error('Failed to generate DNS records');
+          const j = await res.json();
+          // show DNS records in UI
+          document.getElementById('dns-results').innerHTML = `
+            <div class="dns-record">
+              <div class="dns-label">SPF (host: @)</div>
+              <pre class="dns-value">${j.spf.value}</pre>
+            </div>
+            <div class="dns-record">
+              <div class="dns-label">DKIM (host: ${j.dkim.host})</div>
+              <pre class="dns-value">${j.dkim.value}</pre>
+            </div>
+            <div style="margin-top:8px"><button id="verify-dns-btn" class="btn">Verify DNS</button></div>
+          `;
+          document.getElementById('verify-dns-btn').addEventListener('click', async () => {
+            document.getElementById('verify-dns-btn').classList.add('btn-loading');
+            try {
+              const vres = await fetch('/api/tenant/domain/verify', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'Authorization': `Bearer ${Auth.getToken()}`},
+                body: JSON.stringify({ domain })
+              });
+              const vj = await vres.json();
+              if (vj.verified) {
+                toast('Domain verified', 'success');
+                document.getElementById('custom-domain-status').textContent = 'Verified ✅';
+              } else {
+                toast('Verification incomplete; check DNS records and try again', 'error');
+                document.getElementById('custom-domain-status').textContent = `SPF:${vj.spf_ok? 'OK':'NO'} DKIM:${vj.dkim_ok? 'OK':'NO'}`;
+              }
+            } catch (err) {
+              toast(err.message || 'Verify failed', 'error');
+            } finally {
+              document.getElementById('verify-dns-btn').classList.remove('btn-loading');
+            }
+          });
+        } catch (err) {
+          toast(err.message || 'Generate DNS failed', 'error');
+        } finally {
+          btn.classList.remove('btn-loading'); btn.disabled = false;
+        }
+      });
+    }
+
+    // existing save logic continues unchanged...
     document.getElementById('instructions-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = document.getElementById('instructions-save-btn');

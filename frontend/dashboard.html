@@ -168,6 +168,20 @@
                      placeholder="bookings@yourcompany.com" />
               <div class="form-hint">You'll receive an email when a booking is made via the chatbot.</div>
             </div>
+
+            <!-- Custom Domain Email subsection -->
+            <div id="custom-domain-section" class="form-card">
+              <h4>Custom Domain Email</h4>
+              <div class="form-row">
+                <label for="custom-domain-input">Sending domain (example: theircompany.com)</label>
+                <input id="custom-domain-input" type="text" placeholder="theircompany.com" />
+              </div>
+              <div class="form-row">
+                <button id="generate-dns-btn" class="btn">Generate DNS Records</button>
+                <span id="custom-domain-status" style="margin-left:12px">Not verified</span>
+              </div>
+              <div id="dns-results" style="margin-top:8px"></div>
+            </div>
             <button type="submit" class="btn btn-primary" id="instructions-save-btn">
               💾 Save Settings
             </button>

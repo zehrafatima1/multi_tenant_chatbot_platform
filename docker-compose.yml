@@ -48,6 +48,7 @@ services:
       db:
         condition: service_healthy
     restart: "no"
+    mem_limit: 512m
 
   # ── FastAPI backend ────────────────────────────────────────────────
   api:
@@ -59,6 +60,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/chatbot_platform
       REDIS_URL: redis://redis:6379/0
+      PYTHONPATH: /app/chatbot_platform
     dns:
       - 8.8.8.8
       - 8.8.4.4
@@ -78,6 +80,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    mem_limit: 4g
 
 volumes:
   postgres_data:
